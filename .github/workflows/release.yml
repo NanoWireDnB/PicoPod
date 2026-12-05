@@ -16,7 +16,7 @@ jobs:
   firmware:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0                       # firmware version from git describe
 
@@ -43,7 +43,7 @@ jobs:
           cmake --build build --target picopod
           python3 tools/make_release.py build/apps/picopod/picopod.uf2 dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: firmware
           path: dist/*.uf2
@@ -67,13 +67,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: firmware
           path: pkg
@@ -103,7 +103,7 @@ jobs:
           mv pkg "PicoPod-${{ matrix.name }}"
           7z a "PicoPod-${{ matrix.name }}.zip" "PicoPod-${{ matrix.name }}" > /dev/null
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: PicoPod-${{ matrix.name }}
           path: PicoPod-${{ matrix.name }}.zip
@@ -115,7 +115,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
