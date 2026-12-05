@@ -22,3 +22,5 @@ Log (for bug reports)
 macOS: the tool is not signed. Right-click PicoPodTool.app > Open. If picotool is blocked:
   xattr -dr com.apple.quarantine <this folder>
 Linux: picotool needs USB access to the Pico (udev rule, see the project README), or run with sudo.
+
+Project page, source code and issues: https://github.com/NanoWireDnB/PicoPod
