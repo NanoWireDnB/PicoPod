@@ -1,0 +1,125 @@
+# Builds the firmware and the PicoPod Tool for Windows, macOS and Linux.
+# Tag push v*: creates a GitHub release with the files. Manual run: artifacts only.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  SDK_VERSION: "2.3.1"
+  SDK_TOOLS_TAG: "v2.3.1-0"
+  ARM_GCC: "15.2.rel1"
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                       # firmware version from git describe
+
+      - name: Toolchain, Pico SDK, picotool, pioasm
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build
+          mkdir -p "$HOME/pico" && cd "$HOME/pico"
+          curl -sSL "https://armkeil.blob.core.windows.net/developer/files/downloads/gnu/${ARM_GCC}/binrel/arm-gnu-toolchain-${ARM_GCC}-x86_64-arm-none-eabi.tar.xz" | tar -xJ
+          echo "$HOME/pico/arm-gnu-toolchain-${ARM_GCC}-x86_64-arm-none-eabi/bin" >> "$GITHUB_PATH"
+          git clone --depth 1 --branch "${SDK_VERSION}" --recurse-submodules --shallow-submodules https://github.com/raspberrypi/pico-sdk.git
+          gh release download "${SDK_TOOLS_TAG}" -R raspberrypi/pico-sdk-tools -p "picotool-${SDK_VERSION}-x86_64-lin.tar.gz" -p "pico-sdk-tools-${SDK_VERSION}-x86_64-lin.tar.gz"
+          mkdir picotool sdk-tools
+          tar -xzf "picotool-${SDK_VERSION}-x86_64-lin.tar.gz" -C picotool
+          tar -xzf "pico-sdk-tools-${SDK_VERSION}-x86_64-lin.tar.gz" -C sdk-tools
+          echo "PICOTOOL_DIR=$(dirname "$(find "$PWD/picotool" -name picotoolConfig.cmake | head -1)")" >> "$GITHUB_ENV"
+          echo "PIOASM_DIR=$(dirname "$(find "$PWD/sdk-tools" -name pioasmConfig.cmake | head -1)")" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          cmake -S firmware -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPICO_SDK_PATH="$HOME/pico/pico-sdk" -Dpicotool_DIR="$PICOTOOL_DIR" -Dpioasm_DIR="$PIOASM_DIR"
+          cmake --build build --target picopod
+          python3 tools/make_release.py build/apps/picopod/picopod.uf2 dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: dist/*.uf2
+
+  tool:
+    needs: firmware
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+            picotool: x64-win.zip
+          - os: macos-latest
+            name: macos
+            picotool: mac.zip
+          - os: ubuntu-24.04
+            name: linux
+            picotool: x86_64-lin.tar.gz
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: pkg
+
+      - name: picotool
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${SDK_TOOLS_TAG}" -R raspberrypi/pico-sdk-tools -p "picotool-${SDK_VERSION}-${{ matrix.picotool }}" -D pt
+          cd pt
+          case "${{ matrix.picotool }}" in *.zip) unzip -q ./*.zip ;; *) tar -xzf ./*.tar.gz ;; esac
+          exe=$(find . -type f \( -name picotool -o -name picotool.exe \) | head -1)
+          cp "$exe" ../pkg/
+          chmod +x ../pkg/picotool* || true
+
+      - name: Package
+        run: |
+          pip install pyinstaller==6.22.3
+          if [ "${{ matrix.name }}" = "macos" ]; then
+            pyinstaller --windowed --name PicoPodTool --noconfirm tools/picopod_tool.py   # .app bundle
+            cp -R dist/PicoPodTool.app pkg/
+          else
+            pyinstaller --onefile --windowed --name PicoPodTool --noconfirm tools/picopod_tool.py
+            cp dist/PicoPodTool* pkg/
+          fi
+          cp release/README.txt pkg/
+          mv pkg "PicoPod-${{ matrix.name }}"
+          7z a "PicoPod-${{ matrix.name }}.zip" "PicoPod-${{ matrix.name }}" > /dev/null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PicoPod-${{ matrix.name }}
+          path: PicoPod-${{ matrix.name }}.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [firmware, tool]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" out/* -R "${GITHUB_REPOSITORY}" --title "PicoPod ${GITHUB_REF_NAME}" --generate-notes
