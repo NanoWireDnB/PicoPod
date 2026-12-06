@@ -56,6 +56,7 @@ int eventfmt_record(char *out, int size, const plog_hdr_t *h, const uint8_t *p) 
             uint32_t off = h->type == PLOG_MARKER ? 2 : 0;
             int n = h->len > off ? (int)(h->len - off) : 0;
             if (h->type == PLOG_MARKER && h->len >= 2) w += snprintf(o, (size_t)rem, "#%u ", p[0] | (p[1] << 8));
+            if (w >= size) return size - 1;           // truncated: rem would turn negative (huge as size_t)
             o = out + w; rem = size - w;
             w += snprintf(o, (size_t)rem, "%.*s", n, (const char *)p + off);
             break;
@@ -75,7 +76,7 @@ int eventfmt_record(char *out, int size, const plog_hdr_t *h, const uint8_t *p) 
                 uint32_t off = lingo == 4 ? 4 : 3;
                 if (p[0] & PLOG_IAP_FLAG_TRX) off += 2;
                 w += snprintf(o, (size_t)rem, "L%02X C%04X %s| ", lingo, cmd, (p[0] & PLOG_IAP_FLAG_TRX) ? "trx " : "");
-                if (off < h->len) w += hex(out + w, size - w, p + off, h->len - off, 40);
+                if (w < size && off < h->len) w += hex(out + w, size - w, p + off, h->len - off, 40);
             }
             break;
         case PLOG_SESSION_START:

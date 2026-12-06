@@ -53,7 +53,7 @@ static bool audio_started;
 static uint32_t rx_since_active;
 
 // notification bookkeeping
-static uint32_t seen_track_changes, seen_state_changes;
+static uint32_t seen_track_changes;
 static uint64_t last_pos_notify_us;
 static uint32_t last_pos_l4, last_pos_l3;
 static player_state_t last_state_l4, last_state_l3;
@@ -696,7 +696,8 @@ static void handle_extended(const req_t *r) {
             uint32_t total = db_count(cat, &known);
             if (!known) { ack4(r, ACK_UNKNOWN_DB); break; }
             if (start >= total) { ack4(r, ACK_BAD_PARAM); break; }
-            uint32_t end = (count == 0xFFFFFFFF || start + count > total) ? total : start + count;
+            // count -1 = all from start; compared by subtraction so start + count cannot wrap
+            uint32_t end = (count > total - start) ? total : start + count;
             for (uint32_t i = start; i < end; i++) {
                 buf_t rec = {0};
                 p32(&rec, i);
@@ -722,7 +723,9 @@ static void handle_extended(const req_t *r) {
         case 0x0028: {                                                             // PlayCurrentSelection [R]
             if (r->n < 4) { ack4(r, ACK_BAD_PARAM); break; }
             uint32_t idx = g32(r->d);
-            if (idx == 0xFFFFFFFF) idx = 0;
+            // -1: first track of the selection on an iPod ([R]). The virtual playlist has no real first track and
+            // index 0 would skip on the phone (player_select), so play the current track.
+            if (idx == 0xFFFFFFFF) idx = player_current();
             if (idx >= player_track_count()) { ack4(r, ACK_BAD_PARAM); break; }
             player_select(idx);
             player_play();

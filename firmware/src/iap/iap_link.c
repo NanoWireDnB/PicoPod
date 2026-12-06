@@ -153,7 +153,6 @@ bool iap_link_send(const uint8_t *payload, uint16_t len) {
     return true;
 }
 
-uint32_t iap_link_tx_queued(void) { return tx_head - tx_tail; }
 
 void iap_link_pump(void) {
     while (tx_tail < tx_head && usb_dev_hid_ready()) {

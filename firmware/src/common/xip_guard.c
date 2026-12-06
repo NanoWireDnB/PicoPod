@@ -65,8 +65,9 @@ bool xip_guard_enable(void) {
         m33_hw->mpu_rbar = (r->base & ~0x1Fu) | (r->ap << M33_MPU_RBAR_AP_LSB) | (r->xn ? M33_MPU_RBAR_XN_BITS : 0);
         m33_hw->mpu_rlar = (r->limit & ~0x1Fu) | (r->attr << M33_MPU_RLAR_ATTRINDX_LSB) | M33_MPU_RLAR_EN_BITS;
     }
-    // PRIVDEFENA = 0: no default map, so unlisted addresses (XIP) fault. HFNMIENA = 0: fault
-    // handlers run without MPU restrictions.
+    // PRIVDEFENA = 0: no default map, so unlisted addresses (XIP) fault. HFNMIENA = 0 only lifts the MPU
+    // in HardFault/NMI: the MemManage handler runs with it (SRAM only) and must have a higher priority
+    // than the guarded code, so the USB interrupt runs below 0 (USB_IRQ_PRIORITY in main.c).
     m33_hw->mpu_ctrl = M33_MPU_CTRL_ENABLE_BITS;
     m33_hw->shcsr |= M33_SHCSR_MEMFAULTENA_BITS;
     __dsb();

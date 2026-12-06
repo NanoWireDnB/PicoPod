@@ -3,7 +3,7 @@
 // pico-sdk/src/rp2_common/pico_btstack/LICENSE.RP).
 //
 // Differences to the demo: SBC is decoded immediately on reception (core 0) into a lock-free
-// PCM ring that the USB iso endpoint drains on core 1; no btstack_audio sink; no AVRCP yet.
+// PCM ring that the USB iso endpoint drains on core 1; no btstack_audio sink; AVRCP in bt_player.c.
 #include "bt_audio.h"
 
 #include <string.h>
@@ -67,7 +67,8 @@ static btstack_sbc_decoder_bluedroid_t sbc_ctx;
 static bool decoder_ready;
 static uint32_t media_packets;
 static uint64_t last_media_us;
-static uint16_t a2dp_cid;
+static uint16_t a2dp_cid;                   // active phone; events of other A2DP connections are ignored
+static bd_addr_t phone_addr;                // address of the active phone (valid while a2dp_cid != 0)
 
 static btstack_tlv_flash_bank_t tlv_ctx;
 static const btstack_tlv_t *tlv;
@@ -325,36 +326,52 @@ static void a2dp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet,
     if (packet_type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != HCI_EVENT_A2DP_META) return;
     bd_addr_t addr;
     switch (packet[2]) {
-        case A2DP_SUBEVENT_SIGNALING_CONNECTION_ESTABLISHED:
+        case A2DP_SUBEVENT_SIGNALING_CONNECTION_ESTABLISHED: {
             connecting = false;                         // also for failed outgoing attempts
             if (a2dp_subevent_signaling_connection_established_get_status(packet) != ERROR_CODE_SUCCESS) break;
-            a2dp_cid = a2dp_subevent_signaling_connection_established_get_a2dp_cid(packet);
-            a2dp_con_handle = a2dp_subevent_signaling_connection_established_get_con_handle(packet);
-            reconnect_suspended = false;
+            uint16_t cid = a2dp_subevent_signaling_connection_established_get_a2dp_cid(packet);
             a2dp_subevent_signaling_connection_established_get_bd_addr(packet, addr);
+            // One phone at a time, the first one wins. A second phone overwrote the active connection and its
+            // disconnect then stopped the decoder of the first one (two phones, 2026-12-06).
+            if (a2dp_cid && cid != a2dp_cid) {
+                flashlog_printf(PLOG_TEXT, "bt: second phone %s, A2DP disconnected", bd_addr_to_str(addr));
+                a2dp_sink_disconnect(cid);
+                break;
+            }
+            a2dp_cid = cid;
+            a2dp_con_handle = a2dp_subevent_signaling_connection_established_get_con_handle(packet);
+            memcpy(phone_addr, addr, sizeof phone_addr);
+            reconnect_suspended = false;
             bt_log_event(BT_EV_CONNECTED, a2dp_cid, addr);
             store_last_phone(addr);
             break;
+        }
         case A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_SBC_CONFIGURATION:
+            if (a2dp_subevent_signaling_media_codec_sbc_configuration_get_a2dp_cid(packet) != a2dp_cid) break;
             sbc_rate = a2dp_subevent_signaling_media_codec_sbc_configuration_get_sampling_frequency(packet);
             bt_log_event(BT_EV_CODEC, sbc_rate, NULL);
             break;
         case A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_OTHER_CONFIGURATION:
+            if (a2dp_subevent_signaling_media_codec_other_configuration_get_a2dp_cid(packet) != a2dp_cid) break;
             flashlog_printf(PLOG_TEXT, "bt: non-SBC codec configuration ignored");
             break;
         case A2DP_SUBEVENT_STREAM_STARTED:
+            if (a2dp_subevent_stream_started_get_a2dp_cid(packet) != a2dp_cid) break;
             decoder_start();
             bt_log_event(BT_EV_STREAM_START, sbc_rate, NULL);
             break;
         case A2DP_SUBEVENT_STREAM_SUSPENDED:
+            if (a2dp_subevent_stream_suspended_get_a2dp_cid(packet) != a2dp_cid) break;
             decoder_stop();
             bt_log_event(BT_EV_STREAM_PAUSE, 0, NULL);
             break;
         case A2DP_SUBEVENT_STREAM_RELEASED:
+            if (a2dp_subevent_stream_released_get_a2dp_cid(packet) != a2dp_cid) break;
             decoder_stop();
             bt_log_event(BT_EV_STREAM_CLOSE, 0, NULL);
             break;
         case A2DP_SUBEVENT_SIGNALING_CONNECTION_RELEASED:
+            if (a2dp_subevent_signaling_connection_released_get_a2dp_cid(packet) != a2dp_cid) break;
             decoder_stop();
             bt_log_event(BT_EV_DISCONNECTED, a2dp_cid, NULL);
             a2dp_cid = 0;
@@ -457,3 +474,8 @@ bool bt_audio_init(const char *local_name) {
 }
 
 void bt_audio_power_on(void) { hci_power_control(HCI_POWER_ON); }
+
+uint16_t bt_audio_active_phone(bd_addr_t addr) {
+    if (addr && a2dp_cid) memcpy(addr, phone_addr, sizeof(bd_addr_t));
+    return a2dp_cid;
+}

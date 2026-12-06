@@ -353,8 +353,8 @@ static bool drv_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
                 ok = stage != CONTROL_STAGE_SETUP || tud_control_xfer(rhport, r, ctrl_buf, 1);
             }
         } else if (itf == audio_ctrl_itf || itf == audio_stream_itf) {
-            // AC class requests: the topology has no feature unit, nothing to control.
-            if (stage == CONTROL_STAGE_DATA) flashlog_write2(PLOG_USB_AUDIO_REQ, r, sizeof *r, ctrl_buf, r->wLength);
+            // AC class requests: the topology has no feature unit, nothing to control. Stalled in the setup
+            // stage (logged below), so no data stage follows.
             ok = false;
         }
     }

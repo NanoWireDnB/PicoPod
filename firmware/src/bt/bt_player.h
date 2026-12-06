@@ -13,11 +13,12 @@ typedef enum {
     BT_PHONE_APPLE   = 2,   // Device ID vendor Apple (0x004C Bluetooth SIG / 0x05AC USB-IF)
 } bt_phone_type_t;
 
-// Registers AVRCP controller, SDP record and HCI handler. Core 0, after bt_audio_init() and
+// Registers AVRCP controller and SDP record. Core 0, after bt_audio_init() and
 // before bt_audio_power_on(). player_init() must have run before core 1 starts.
 bool bt_player_init(void);
 
-// Executes queued commands from core 1 and polls the play status. Core 0 main loop.
+// Follows the active phone (bt_audio_active_phone), executes queued commands from core 1 and polls the
+// play status. Core 0 main loop.
 void bt_player_task(void);
 
 // Identified phone of the current connection (core 0).

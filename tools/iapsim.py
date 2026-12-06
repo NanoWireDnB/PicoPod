@@ -153,6 +153,9 @@ def scenario_metadata(r: Radio):
     r.send(0x04, 0x001A, struct.pack(">BII", 0x05, 0, 3))
     names = [cstr(r.expect(0x04, 0x001B)[1][4:]) for _ in range(3)]
     assert names == TITLES, names
+    r.send(0x04, 0x001A, struct.pack(">BII", 0x05, 2, 0xFFFFFFFE))   # start + count wraps (iap.c F4)
+    _, d = r.expect(0x04, 0x001B)
+    assert struct.unpack(">I", d[:4])[0] == 2 and cstr(d[4:]) == TITLES[2], d.hex()
     r.send(0x04, 0x0018, b"\x7F")
     r.expect_ack(0x04, 0x0018, status=0x01)
     r.send(0x04, 0x000C, struct.pack(">BIH", 0x00, 1, 0))
@@ -178,6 +181,11 @@ def scenario_playback(r: Radio):
     r.send(0x04, 0x001E)
     idx = struct.unpack(">I", r.expect(0x04, 0x001F)[1])[0]
     assert idx == 1, f"index after next: {idx}"
+    r.send(0x04, 0x0028, struct.pack(">I", 0xFFFFFFFF))      # play current selection: keeps the track (iap.c F3)
+    r.expect_ack(0x04, 0x0028)
+    r.send(0x04, 0x001E)
+    idx = struct.unpack(">I", r.expect(0x04, 0x001F)[1])[0]
+    assert idx == 1, f"index after PlayCurrentSelection(-1): {idx}"
     r.send(0x04, 0x0029, b"\x04")                            # prev
     r.expect_ack(0x04, 0x0029)
     r.send(0x04, 0x001E)

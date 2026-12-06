@@ -19,7 +19,8 @@ add_executable(picopod_diag
 )
 
 target_include_directories(picopod_diag PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}
+    ${CMAKE_CURRENT_LIST_DIR}       # lwipopts.h
+    ${CMAKE_CURRENT_LIST_DIR}/../common   # tusb_config.h (shared with picopod)
     ${SRC}
     ${PROJECT_SOURCE_DIR}/third_party/dhcpserver
 )
@@ -36,7 +37,7 @@ pico_configure_ip4_address(picopod_diag PRIVATE CYW43_DEFAULT_IP_AP_ADDRESS 192.
 # Run from RAM so that flash writes (core 0) never stall core 1 / USB audio (src/common/flash_io.h).
 pico_set_binary_type(picopod_diag copy_to_ram)
 # SHELL: keeps "-include <file>" together; CMake would otherwise de-duplicate the second -include.
-target_compile_options(picopod_diag PRIVATE "SHELL:-include ${CMAKE_CURRENT_LIST_DIR}/cyw43_flashdata.h")
+target_compile_options(picopod_diag PRIVATE "SHELL:-include ${CMAKE_CURRENT_LIST_DIR}/../common/cyw43_flashdata.h")
 
 target_link_libraries(picopod_diag
     pico_stdlib

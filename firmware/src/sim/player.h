@@ -25,7 +25,6 @@ const char *player_genre(uint32_t index);
 
 // Increments whenever the current track changes (for notifications).
 uint32_t player_track_change_count(void);
-uint32_t player_state_change_count(void);
 
 void player_play(void);
 void player_pause(void);

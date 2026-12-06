@@ -9,6 +9,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "bluetooth.h"
+
 // Sets up pairing storage, L2CAP/SDP, A2DP sink and GAP. Requires cyw43_arch_init() with Bluetooth
 // support. Core 0. Returns false on setup errors. Further profiles may be added before power on.
 bool bt_audio_init(const char *local_name);
@@ -21,6 +23,10 @@ bool bt_audio_pairing_pending(void);
 
 // Accepts the pending pairing. Returns false if none is pending. Core 0.
 bool bt_audio_pairing_confirm(void);
+
+// A2DP cid of the active phone (0: none) and its address in addr. Only one phone is active; a second
+// A2DP connection is disconnected. Core 0.
+uint16_t bt_audio_active_phone(bd_addr_t addr);
 
 // Housekeeping without incoming audio (stops playout once the ring ran empty). Core 0 main loop.
 void bt_audio_task(void);

@@ -30,6 +30,9 @@
 #include "tusb.h"
 
 #define WATCHDOG_MS        5000
+// Below MemManage (priority 0, xip_guard): a fault at the same priority escalates to HardFault, which halts
+// without the "MPU FAULT" log. USB is the only interrupt on core 1, so its latency stays the same.
+#define USB_IRQ_PRIORITY   0x40
 #define STATS_US           10000000u
 #define BT_NAME            "PicoPod"
 #define REBOOT_DELAY_US    500000u
@@ -48,7 +51,7 @@ static volatile uint32_t core1_slow_loops;      // loops longer than 500 us
 
 // Stack high-water marks (diagnostics): free stack is filled with a pattern at boot and scanned from the bottom.
 // The fill starts at the end of the scratch sections (never their content), below the reserved stack size, so an
-// overflow beyond the reservation is visible too (core 1 used ~3.9 KiB of 2 KiB by objdump, 2026-12-05).
+// overflow beyond the reservation is visible too (that showed core 1 exceeding its former 2 KiB, 2026-12-05).
 #define STACK_FILL_WORD    0x5A5AA5A5u
 #define STACK_FILL_GAP_BYTES 64u                  // kept free below the current SP while filling core 0
 extern uint32_t __scratch_x_end__, __StackOneTop, __scratch_y_end__, __StackTop;
@@ -112,7 +115,7 @@ static void core1_main(void) {
     iap_init(&cfg);
     iap_link_init(on_iap_packet);
     usb_dev_init(&cfg, &hid_cb, bt_audio_fill_pcm);
-    irq_set_priority(USBCTRL_IRQ, PICO_HIGHEST_IRQ_PRIORITY);
+    irq_set_priority(USBCTRL_IRQ, USB_IRQ_PRIORITY);
 
     while (true) {
         uint32_t t0 = time_us_32();
@@ -181,7 +184,9 @@ int main(void) {
     bool wd_reboot = watchdog_enable_caused_reboot();   // timeout only, not picotool/software reboots
 
     config_load(&cfg);
-    flashlog_init(chip_reset, (const uint8_t *)&cfg, sizeof cfg, cfg.log_ram_only != 0);
+    // Log off (default): no RAM-only log, nobody reads it here (picopod_diag shows it on its web page).
+    // Without init every log call returns at once, also in the USB IRQ (code review 2, 2026-12-06).
+    if (!cfg.log_ram_only) flashlog_init(chip_reset, (const uint8_t *)&cfg, sizeof cfg, false);
     flashlog_printf(PLOG_TEXT, "boot fw=%s app=picopod preset=%s pid=%04X%s%s", FW_VERSION,
                     cfg.preset < config_preset_count ? config_presets[cfg.preset].name : "?",
                     cfg.usb_pid, cfg.log_ram_only ? " log=ram" : "", wd_reboot ? " (WATCHDOG TIMEOUT)" : "");
@@ -190,11 +195,14 @@ int main(void) {
     stack_fill_core1();
     multicore_launch_core1(core1_main);   // USB comes up immediately, before the CYW43 firmware load
 
+    // Before the CYW43/Bluetooth init (~1 s, boot log 2026-12-06): a hang there, or a core 1 fault meanwhile,
+    // must reset the device too. Not fed during the init, well below WATCHDOG_MS.
+    watchdog_enable(WATCHDOG_MS, true);
+
     // USB/iAP (core 1) keep working for the head unit even if Bluetooth setup fails.
     if (cyw43_arch_init() != 0) flashlog_printf(PLOG_TEXT, "cyw43 init failed");
     else if (!bt_audio_init(BT_NAME) || !bt_player_init()) flashlog_printf(PLOG_TEXT, "bt init failed");
     else bt_audio_power_on();
-    watchdog_enable(WATCHDOG_MS, true);
 
     uint64_t last_stats = time_us_64(), last_button = 0, core1_seen_at = time_us_64(), reboot_at_us = 0;
     uint32_t last_core1 = 0;

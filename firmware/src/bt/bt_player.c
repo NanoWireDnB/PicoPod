@@ -15,13 +15,14 @@
 #include "pico/time.h"
 #include "pico/util/queue.h"
 
+#include "bt_audio.h"
 #include "bt_log.h"
 
 #define STR_LEN          64
 #define FALLBACK_TRACKS  100u
 #define STATUS_POLL_MS   2000u
 #define CMD_RETRY_MS     2000u     // drop a command the AVRCP channel did not accept within this time
-#define AVRCP_CONNECT_MS 3000u     // connect AVRCP ourselves if the phone did not within this time
+#define AVRCP_CONNECT_MS 3000u     // connect AVRCP ourselves if the phone did not within this time after A2DP
 #define INFO_TIMEOUT_MS  2000u     // now playing info (possibly fragmented) must complete within this time
 // BTstack emits INFO_DONE only when the announced attribute list is fully parsed; with an Android
 // phone (Google, 2026-12-03) all 7 attributes arrived but INFO_DONE never did. Commit when quiet.
@@ -58,9 +59,17 @@ static queue_t cmd_queue;          // core 1 -> core 0, cmd_t as uint8_t
 
 static snapshot_t c0;
 static snapshot_t c0_next;         // metadata being collected (now playing info)
-static uint16_t avrcp_cid;
-static bd_addr_t phone_addr;
-static bool phone_connected;
+// AVRCP belongs to the phone with the active A2DP connection (bt_audio_active_phone). BTstack has room for one
+// AVRCP connection only (MAX_NR_AVRCP_CONNECTIONS: controller + target), so AVRCP of another phone is
+// disconnected, otherwise the fallback connect for the audio phone would fail.
+static uint16_t avrcp_cid;         // published connection
+static bd_addr_t avrcp_addr;
+// iPhone opens AVRCP up to ~130 ms before A2DP (logs/20261205-142344): held unpublished until A2DP decides.
+static uint16_t candidate_cid;
+static bd_addr_t candidate_addr;
+static uint16_t phone_a2dp_cid;    // last A2DP connection seen by phone_task
+static uint64_t phone_since_us;
+static bool avrcp_fallback_due;    // fallback connect pending for this A2DP connection (once, like a timer)
 static bt_phone_type_t phone_type;
 static uint16_t did_vendor, did_source;
 static uint8_t did_buf[8];
@@ -82,13 +91,12 @@ static uint64_t autoplay_next_us;
 static cmd_t pending_cmd;
 static uint64_t pending_since_us;
 static uint64_t last_poll_us;
-static btstack_timer_source_t avrcp_connect_timer;
 static btstack_context_callback_registration_t sdp_query_request;
 static bool sdp_query_registered;
-static btstack_packet_callback_registration_t hci_cb_reg;
 static uint8_t sdp_avrcp_controller_buf[200];
 
 static void commit_now_playing(void);
+static void avrcp_adopt(uint16_t cid, const bd_addr_t addr);
 
 static void publish(void) {
     shared_version++;
@@ -157,8 +165,45 @@ static void on_command_issued(cmd_t c) {
     need_status = true;
 }
 
+// Follows the active A2DP phone: drops AVRCP of another phone, adopts or drops a held candidate and connects
+// AVRCP once per A2DP connection if the phone did not open it (Android never does, iPhone opens and closes it
+// itself: repeating would fight the phone).
+static void phone_task(uint64_t now) {
+    bd_addr_t addr;
+    uint16_t cid = bt_audio_active_phone(addr);
+    if (cid != phone_a2dp_cid) {
+        phone_a2dp_cid = cid;
+        phone_since_us = now;
+        avrcp_fallback_due = cid != 0;
+        if (cid && avrcp_cid && bd_addr_cmp(avrcp_addr, addr) != 0) {
+            flashlog_printf(PLOG_TEXT, "bt: AVRCP of %s is not the audio phone, disconnecting", bd_addr_to_str(avrcp_addr));
+            avrcp_disconnect(avrcp_cid);
+        }
+    }
+    if (!cid) return;
+    if (candidate_cid) {
+        uint16_t c = candidate_cid;
+        candidate_cid = 0;
+        if (bd_addr_cmp(candidate_addr, addr) == 0) {
+            avrcp_adopt(c, candidate_addr);
+        } else {
+            flashlog_printf(PLOG_TEXT, "bt: AVRCP of %s is not the audio phone, disconnecting", bd_addr_to_str(candidate_addr));
+            avrcp_disconnect(c);
+        }
+    }
+    if (avrcp_fallback_due && now - phone_since_us >= AVRCP_CONNECT_MS * 1000u) {
+        avrcp_fallback_due = false;
+        if (!avrcp_cid) {
+            uint16_t c;
+            uint8_t st = avrcp_connect(addr, &c);
+            flashlog_printf(PLOG_TEXT, "bt: phone did not open AVRCP, connecting (status %u)", st);
+        }
+    }
+}
+
 void bt_player_task(void) {
     uint64_t now = time_us_64();
+    phone_task(now);
     if (!avrcp_cid) {
         // The head unit sends Play ~2 s before the phone is connected after power on: keep the wish.
         uint8_t c;
@@ -257,9 +302,9 @@ static void sdp_did_handler(uint8_t packet_type, uint16_t channel, uint8_t *pack
 static void sdp_did_query(void *context) {
     (void)context;
     sdp_query_registered = false;
-    if (!phone_connected) return;
+    if (!avrcp_cid) return;
     did_vendor = did_source = 0;
-    sdp_client_query_uuid16(sdp_did_handler, phone_addr, BLUETOOTH_SERVICE_CLASS_PNP_INFORMATION);
+    sdp_client_query_uuid16(sdp_did_handler, avrcp_addr, BLUETOOTH_SERVICE_CLASS_PNP_INFORMATION);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -325,28 +370,51 @@ static player_state_t map_status(uint8_t s) {
     }
 }
 
+// Publishes an AVRCP connection of the audio phone: metadata, status and commands from now on.
+static void avrcp_adopt(uint16_t cid, const bd_addr_t addr) {
+    avrcp_cid = cid;
+    memcpy(avrcp_addr, addr, sizeof avrcp_addr);
+    phone_type = BT_PHONE_UNKNOWN;
+    bt_log_event(BT_EV_AVRCP, 1, NULL);
+    first_info = true;
+    pending_skip = 0;
+    autoplay_check = true;
+    avrcp_controller_enable_notification(avrcp_cid, AVRCP_NOTIFICATION_EVENT_PLAYBACK_STATUS_CHANGED);
+    avrcp_controller_enable_notification(avrcp_cid, AVRCP_NOTIFICATION_EVENT_TRACK_CHANGED);
+    need_info = need_status = true;
+    if (!sdp_query_registered) {
+        sdp_query_registered = true;
+        sdp_query_request.callback = sdp_did_query;
+        sdp_client_register_query_callback(&sdp_query_request);
+    }
+}
+
 static void avrcp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
     (void)channel;
     (void)size;
     if (packet_type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != HCI_EVENT_AVRCP_META) return;
     switch (packet[2]) {
-        case AVRCP_SUBEVENT_CONNECTION_ESTABLISHED:
+        case AVRCP_SUBEVENT_CONNECTION_ESTABLISHED: {
             if (avrcp_subevent_connection_established_get_status(packet) != ERROR_CODE_SUCCESS) break;
-            avrcp_cid = avrcp_subevent_connection_established_get_avrcp_cid(packet);
-            bt_log_event(BT_EV_AVRCP, 1, NULL);
-            first_info = true;
-            pending_skip = 0;
-            autoplay_check = true;
-            avrcp_controller_enable_notification(avrcp_cid, AVRCP_NOTIFICATION_EVENT_PLAYBACK_STATUS_CHANGED);
-            avrcp_controller_enable_notification(avrcp_cid, AVRCP_NOTIFICATION_EVENT_TRACK_CHANGED);
-            need_info = need_status = true;
-            if (!sdp_query_registered) {
-                sdp_query_registered = true;
-                sdp_query_request.callback = sdp_did_query;
-                sdp_client_register_query_callback(&sdp_query_request);
+            uint16_t cid = avrcp_subevent_connection_established_get_avrcp_cid(packet);
+            bd_addr_t addr, phone;
+            avrcp_subevent_connection_established_get_bd_addr(packet, addr);
+            if (!bt_audio_active_phone(phone)) {
+                candidate_cid = cid;                  // decided by phone_task once A2DP is up
+                memcpy(candidate_addr, addr, sizeof candidate_addr);
+                flashlog_printf(PLOG_TEXT, "bt: AVRCP of %s before A2DP, held", bd_addr_to_str(addr));
+            } else if (bd_addr_cmp(addr, phone) != 0) {
+                flashlog_printf(PLOG_TEXT, "bt: AVRCP of %s is not the audio phone, disconnecting", bd_addr_to_str(addr));
+                avrcp_disconnect(cid);
+            } else {
+                avrcp_adopt(cid, addr);
             }
             break;
-        case AVRCP_SUBEVENT_CONNECTION_RELEASED:
+        }
+        case AVRCP_SUBEVENT_CONNECTION_RELEASED: {
+            uint16_t cid = avrcp_subevent_connection_released_get_avrcp_cid(packet);
+            if (cid == candidate_cid) candidate_cid = 0;
+            if (cid != avrcp_cid) break;              // candidate or disconnected foreign connection
             avrcp_cid = 0;
             autoplay_check = false;
             autoplay_retries = 0;
@@ -355,6 +423,7 @@ static void avrcp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet
             set_placeholder();
             publish();
             break;
+        }
         default:
             break;
     }
@@ -450,38 +519,6 @@ static void avrcp_controller_handler(uint8_t packet_type, uint16_t channel, uint
     }
 }
 
-static void avrcp_connect_timeout(btstack_timer_source_t *ts) {
-    (void)ts;
-    if (phone_connected && !avrcp_cid) {
-        uint16_t cid;
-        uint8_t st = avrcp_connect(phone_addr, &cid);
-        flashlog_printf(PLOG_TEXT, "bt: phone did not open AVRCP, connecting (status %u)", st);
-    }
-}
-
-static void hci_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
-    (void)channel;
-    (void)size;
-    if (packet_type != HCI_EVENT_PACKET) return;
-    switch (hci_event_packet_get_type(packet)) {
-        case HCI_EVENT_CONNECTION_COMPLETE:
-            if (hci_event_connection_complete_get_status(packet) != ERROR_CODE_SUCCESS) break;
-            hci_event_connection_complete_get_bd_addr(packet, phone_addr);
-            phone_connected = true;
-            phone_type = BT_PHONE_UNKNOWN;
-            btstack_run_loop_set_timer_handler(&avrcp_connect_timer, avrcp_connect_timeout);
-            btstack_run_loop_set_timer(&avrcp_connect_timer, AVRCP_CONNECT_MS);
-            btstack_run_loop_add_timer(&avrcp_connect_timer);
-            break;
-        case HCI_EVENT_DISCONNECTION_COMPLETE:
-            phone_connected = false;
-            btstack_run_loop_remove_timer(&avrcp_connect_timer);
-            break;
-        default:
-            break;
-    }
-}
-
 bool bt_player_init(void) {
     avrcp_init();
     avrcp_controller_init();
@@ -496,9 +533,6 @@ bool bt_player_init(void) {
         return false;
     }
     sdp_register_service(sdp_avrcp_controller_buf);
-
-    hci_cb_reg.callback = hci_handler;
-    hci_add_event_handler(&hci_cb_reg);
     return true;
 }
 
@@ -510,7 +544,7 @@ bt_phone_type_t bt_player_phone_type(void) { return phone_type; }
 static snapshot_t c1;
 static uint32_t c1_version = UINT32_MAX;
 static uint32_t c1_track_seq;
-static uint32_t c1_track_changes, c1_state_changes;
+static uint32_t c1_track_changes;
 static int c1_seek;
 static bool c1_seek_end_pending;   // seek release not yet queued (queue was full)
 
@@ -555,7 +589,6 @@ void player_task(void) {
     __dmb();
     if (shared_version != v) return;              // written meanwhile: retry next loop
     if (tmp.track_seq != c1_track_seq) { c1_track_seq = tmp.track_seq; c1_track_changes++; }
-    if (tmp.state != c1.state) c1_state_changes++;
     c1 = tmp;
     c1_version = v;
     if (c1.state != PLAYER_PLAYING) end_seek();   // playback stopped: release the held button
@@ -565,7 +598,6 @@ uint32_t player_track_count(void) { return c1.count ? c1.count : 1; }
 uint32_t player_current(void) { return c1.index; }
 player_state_t player_state(void) { return c1.state; }
 uint32_t player_track_change_count(void) { return c1_track_changes; }
-uint32_t player_state_change_count(void) { return c1_state_changes; }
 
 uint32_t player_position_ms(void) {
     uint64_t pos = c1.pos_ms;

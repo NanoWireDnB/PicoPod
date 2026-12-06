@@ -1,4 +1,4 @@
-// Persistent append-only event log. See flashlog.h and README "Diagnoselog".
+// Persistent append-only event log. See flashlog.h; decoder: tools/plog.py.
 //
 // Flash format: a sequence of records (plog_hdr_t + payload). Every session starts at a
 // 256-byte page boundary with a PLOG_SESSION_START record. Erased bytes (0xFF) after a
@@ -219,6 +219,7 @@ void flashlog_write(uint8_t type, const void *data, uint32_t len) {
 }
 
 void flashlog_printf(uint8_t type, const char *fmt, ...) {
+    if (!lock) return;                  // not initialized (log off): skip the formatting too
     char buf[160];
     va_list ap;
     va_start(ap, fmt);
@@ -230,6 +231,7 @@ void flashlog_printf(uint8_t type, const char *fmt, ...) {
 }
 
 void flashlog_new_session(void) {
+    if (!lock) return;
     uint32_t irq = spin_lock_blocking(lock);
     if (align_at == NO_ALIGN && !full && !clear_requested) {
         align_at = ring_head;
@@ -240,6 +242,7 @@ void flashlog_new_session(void) {
 }
 
 void flashlog_request_clear(void) {
+    if (!lock) return;
     uint32_t irq = spin_lock_blocking(lock);
     if (!clear_requested) {
         clear_requested = true;
@@ -271,6 +274,7 @@ static void clear_step(void) {
 void flashlog_task(void) {
     static uint8_t page[PAGE_SIZE];
 
+    if (!lock) return;
     if (clear_requested) { clear_step(); return; }   // explicit user request, also in RAM-only mode
     if (ram_only) return;
 
@@ -316,6 +320,7 @@ void flashlog_task(void) {
 }
 
 void flashlog_flush(void) {
+    if (!lock) return;
     force_flush = true;
     for (int i = 0; i < 64 && !clear_requested; i++) {
         flashlog_task();
@@ -328,7 +333,8 @@ void flashlog_flush(void) {
 }
 
 flashlog_stats_t flashlog_get_stats(void) {
-    flashlog_stats_t s;
+    flashlog_stats_t s = {0};
+    if (!lock) return s;
     uint32_t irq = spin_lock_blocking(lock);
     s.session_id = session_id;
     s.used_bytes = wp;

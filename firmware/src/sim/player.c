@@ -29,7 +29,7 @@ static const track_t tracks[] = {
 static int16_t sine[SINE_LEN];
 static volatile uint32_t current;
 static volatile player_state_t state;
-static volatile uint32_t track_changes, state_changes;
+static volatile uint32_t track_changes;
 static uint64_t play_start_us;     // time when position 0 would have been (while playing)
 static uint32_t paused_pos_ms;
 static uint32_t phase;              // 16.16 fixed point index into sine table
@@ -54,7 +54,6 @@ uint32_t player_track_count(void) { return TRACK_COUNT; }
 uint32_t player_current(void) { return current; }
 player_state_t player_state(void) { return state; }
 uint32_t player_track_change_count(void) { return track_changes; }
-uint32_t player_state_change_count(void) { return state_changes; }
 
 static const track_t *track(uint32_t i) { return &tracks[i < TRACK_COUNT ? i : 0]; }
 uint32_t player_track_length_ms(uint32_t i) { return track(i)->length_ms; }
@@ -92,7 +91,6 @@ static void set_state(player_state_t s) {
     if (s == PLAYER_PLAYING) play_start_us = time_us_64() - (uint64_t)paused_pos_ms * 1000;
     else paused_pos_ms = (state == PLAYER_PLAYING) ? player_position_ms() : (s == PLAYER_STOPPED ? 0 : paused_pos_ms);
     state = s;
-    state_changes++;
     log_player(1, (uint8_t)state);
 }
 

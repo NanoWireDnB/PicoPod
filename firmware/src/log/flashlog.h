@@ -3,7 +3,8 @@
 // Writers (any core, IRQ context allowed) append records to a RAM ring buffer.
 // flashlog_task() (core 0 main loop) programs the ring content into flash page-wise.
 // The region is never erased implicitly; when full, new records are dropped and counted.
-// RAM-only mode (config log_ram_only): nothing is programmed, records beyond the ring are dropped.
+// RAM-only mode (config log_ram_only, picopod_diag): nothing is programmed, records beyond the ring are dropped.
+// Without flashlog_init() every function returns immediately (picopod with the log off).
 #pragma once
 
 #include <stdbool.h>

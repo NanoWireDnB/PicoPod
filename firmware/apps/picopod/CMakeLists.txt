@@ -18,14 +18,15 @@ add_executable(picopod
 )
 
 target_include_directories(picopod PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}       # tusb_config.h, btstack_config.h
+    ${CMAKE_CURRENT_LIST_DIR}       # btstack_config.h
+    ${CMAKE_CURRENT_LIST_DIR}/../common   # tusb_config.h (shared with picopod_diag)
     ${SRC}
 )
 
 # Run from RAM so that flash writes (core 0) never stall core 1 / USB audio (src/common/flash_io.h).
 pico_set_binary_type(picopod copy_to_ram)
 # Keep the CYW43 WLAN/BT firmware blobs in flash (see cyw43_flashdata.h).
-target_compile_options(picopod PRIVATE "SHELL:-include ${CMAKE_CURRENT_LIST_DIR}/cyw43_flashdata.h")
+target_compile_options(picopod PRIVATE "SHELL:-include ${CMAKE_CURRENT_LIST_DIR}/../common/cyw43_flashdata.h")
 
 target_link_libraries(picopod
     pico_stdlib

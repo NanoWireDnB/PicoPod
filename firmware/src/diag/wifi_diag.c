@@ -458,4 +458,3 @@ void wifi_diag_poll(void) {
     cyw43_arch_poll();
 }
 
-bool wifi_diag_ap_running(void) { return ap_running; }

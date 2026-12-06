@@ -8,5 +8,3 @@ bool wifi_diag_init(bool enable_ap);
 
 // Drives lwIP/cyw43; call from the core 0 main loop.
 void wifi_diag_poll(void);
-
-bool wifi_diag_ap_running(void);

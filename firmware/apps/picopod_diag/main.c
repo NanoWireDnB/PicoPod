@@ -28,6 +28,9 @@
 #include "tusb.h"
 
 #define WATCHDOG_MS        5000
+// Below MemManage (priority 0, xip_guard): a fault at the same priority escalates to HardFault, which halts
+// without the "MPU FAULT" log. USB is the only interrupt on core 1, so its latency stays the same.
+#define USB_IRQ_PRIORITY   0x40
 #define HEARTBEAT_US       10000000u
 #define REBOOT_DELAY_US    500000u
 
@@ -121,7 +124,7 @@ static void core1_main(void) {
     iap_init(&cfg);
     iap_link_init(on_iap_packet);
     usb_dev_init(&cfg, &hid_cb, player_fill_pcm);
-    irq_set_priority(USBCTRL_IRQ, PICO_HIGHEST_IRQ_PRIORITY);
+    irq_set_priority(USBCTRL_IRQ, USB_IRQ_PRIORITY);
 
     while (true) {
         usb_dev_task();

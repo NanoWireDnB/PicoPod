@@ -37,6 +37,8 @@ Limitations:
 - Browsing the phone's library from the radio is not supported; the radio sees a virtual playlist of 100 tracks
   and steps through it with next/previous. Track numbers on the radio do not match the phone's playlist.
 - The Pico reconnects only to the last connected phone. Other paired phones connect from the phone.
+- One phone at a time: while a phone is connected, other phones are rejected. To pair or use another phone,
+  disconnect the first one.
 - If no media app runs on the phone (e.g. force-stopped on Android), the radio shows "No Title" and playback cannot
   be started from the radio.
 - Only tested with one radio. Others may behave differently; see [Troubleshooting](#log-for-bug-reports).

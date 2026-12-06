@@ -27,8 +27,6 @@ bool iap_link_send(const uint8_t *payload, uint16_t len);
 // Pumps queued reports into the IN endpoint; call after TX completion and periodically.
 void iap_link_pump(void);
 
-uint32_t iap_link_tx_queued(void);
-
 // Pure helpers (also used by host-side tests through identical Python code).
 uint8_t iap_checksum(const uint8_t *data, uint32_t len);
 uint16_t iap_build_packet(uint8_t *out, uint16_t out_size, const uint8_t *payload, uint16_t len);
