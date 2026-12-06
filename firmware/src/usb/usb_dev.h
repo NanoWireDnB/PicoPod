@@ -22,6 +22,7 @@ typedef struct {
     volatile uint32_t iso_packets;
     volatile uint32_t iso_bytes;
     volatile uint32_t iso_missed;       // frames without a queued packet
+    volatile uint32_t iso_restarts;     // iso chain restarted after a failed transfer start
     volatile uint32_t hid_out_reports;
     volatile uint32_t hid_in_reports;
     volatile uint32_t msc_cmds;

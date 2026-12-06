@@ -44,6 +44,10 @@ target_link_libraries(picopod
 
 # Poll mode without lwIP: pico_cyw43_arch_poll leaves CYW43_LWIP at the driver default (1).
 target_compile_definitions(picopod PRIVATE CYW43_LWIP=0)
+# Stacks: each core owns one 4 KiB scratch bank (core 0 SCRATCH_Y, core 1 SCRATCH_X); core 1 needs more than
+# 2 KiB (2.5 KiB measured, 2026-12-06). Stack guards (SDK: MSPLIM) stop a core at the end of its bank instead of
+# letting it overwrite other memory; the watchdog then restarts the Pico.
+target_compile_definitions(picopod PRIVATE PICO_STACK_SIZE=0x1000 PICO_CORE1_STACK_SIZE=0x1000 PICO_USE_STACK_GUARDS=1)
 
 # Instrument TinyUSB: every DCD event passes usb_dev.c __wrap_dcd_event_handler first.
 target_link_options(picopod PRIVATE -Wl,--wrap=dcd_event_handler)

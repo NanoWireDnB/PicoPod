@@ -184,7 +184,9 @@ def record_text(r) -> str:
         return f"itf={d[0]} alt={d[1]}"
     if t == 0x1B and len(d) >= 12:
         p, b, m = struct.unpack("<III", d[:12])
-        return f"packets={p} bytes={b} missed_frames={m}"
+        # restarts: appended later (firmware usb_dev.c iso_restart_if_stalled), absent in older logs
+        restarts = f" restarts={struct.unpack_from('<I', d, 12)[0]}" if len(d) >= 16 else ""
+        return f"packets={p} bytes={b} missed_frames={m}{restarts}"
     if t == 0x1D:
         name, _, rest = d.partition(b"\0")
         return f"MSC {name.decode(errors='backslashreplace')} {rest.hex(' ')}"

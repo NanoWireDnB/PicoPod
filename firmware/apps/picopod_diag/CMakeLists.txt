@@ -26,6 +26,10 @@ target_include_directories(picopod_diag PRIVATE
 
 target_compile_definitions(picopod_diag PRIVATE
     WIFI_AP_PASSWORD="${WIFI_AP_PASSWORD}"
+    # Stacks: one 4 KiB scratch bank per core, stack guards (SDK: MSPLIM), see apps/picopod/CMakeLists.txt.
+    PICO_STACK_SIZE=0x1000
+    PICO_CORE1_STACK_SIZE=0x1000
+    PICO_USE_STACK_GUARDS=1
 )
 pico_configure_ip4_address(picopod_diag PRIVATE CYW43_DEFAULT_IP_AP_ADDRESS 192.168.4.1)
 

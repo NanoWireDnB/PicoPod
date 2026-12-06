@@ -26,7 +26,7 @@ enum plog_type {
     PLOG_USB_SET_CONFIG = 0x18, // u8 configuration value
     PLOG_USB_SET_ALT    = 0x19, // u8 itf, u8 alt
     PLOG_USB_AUDIO_REQ  = 0x1A, // setup(8) + data
-    PLOG_USB_ISO_STATS  = 0x1B, // u32 packets, u32 bytes, u32 missed
+    PLOG_USB_ISO_STATS  = 0x1B, // u32 packets, u32 bytes, u32 missed[, u32 restarts]
     PLOG_USB_DESC       = 0x1C, // u8 type, u8 index, u16 langid, u16 len returned
     PLOG_USB_EP_DATA    = 0x1D, // u8 ep + data (non-iAP endpoints, e.g. PTP bulk)
 

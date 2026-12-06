@@ -39,6 +39,7 @@ typedef struct {
 typedef struct {
     uint8_t b[600];
     uint16_t n;
+    bool overflow;      // a write did not fit: send_cmd() drops the command instead of sending it cut off
 } buf_t;
 
 static config_t cfg;
@@ -61,7 +62,7 @@ static int last_seek_l4;
 // ---------------------------------------------------------------------------------------
 // Buffer helpers (all multi-byte values big endian)
 
-static void p8(buf_t *b, uint8_t v) { if (b->n < sizeof b->b) b->b[b->n++] = v; }
+static void p8(buf_t *b, uint8_t v) { if (b->n < sizeof b->b) b->b[b->n++] = v; else b->overflow = true; }
 static void p16(buf_t *b, uint16_t v) { p8(b, (uint8_t)(v >> 8)); p8(b, (uint8_t)v); }
 static void p32(buf_t *b, uint32_t v) { p16(b, (uint16_t)(v >> 16)); p16(b, (uint16_t)v); }
 static void p64(buf_t *b, uint64_t v) { p32(b, (uint32_t)(v >> 32)); p32(b, (uint32_t)v); }
@@ -82,7 +83,14 @@ static void log_state(uint8_t id, uint32_t value) {
 // Sends a command. Responses reuse the request transaction id; iPod initiated commands
 // use an own counter ([O] cmd.go Respond/Send). Lingo 4 uses 16-bit command ids.
 static void send_cmd(uint8_t lingo, uint16_t cmd, const req_t *req, const buf_t *data) {
-    uint8_t pl[640];
+    if (data && data->overflow) {
+        uint8_t code = IAP_ERR_TX_OVERFLOW;
+        flashlog_write2(PLOG_IAP_ERR, &code, 1, data->b, data->n);
+        return;
+    }
+    // static: core 1 stack budget (notification path exceeded 2 KiB, 2026-12-05). Not reentrant: called from
+    // iap_task and tud_task context on core 1 only, never from an IRQ.
+    static uint8_t pl[640];
     uint16_t n = 0;
     pl[n++] = lingo;
     if (lingo == 0x04) pl[n++] = (uint8_t)(cmd >> 8);

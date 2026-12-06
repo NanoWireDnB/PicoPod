@@ -132,7 +132,8 @@ void iap_link_on_report(const uint8_t *data, uint16_t len) {
 }
 
 bool iap_link_send(const uint8_t *payload, uint16_t len) {
-    uint8_t pkt[IAP_MAX_PACKET + 8];
+    // static: core 1 stack budget, see send_cmd() in iap.c. Core 1 only, not called from an IRQ.
+    static uint8_t pkt[IAP_MAX_PACKET + 8];
     uint16_t n = iap_build_packet(pkt, sizeof pkt, payload, len);
     if (tx_tail > 0 && tx_head + 2u + n > TX_QUEUE_SIZE) {   // compact (keeps partial packet offset)
         memmove(tx_queue, tx_queue + tx_tail, tx_head - tx_tail);

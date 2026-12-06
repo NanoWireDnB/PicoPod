@@ -14,7 +14,8 @@
 
 static bool range_ok(uint32_t offset, uint32_t len, uint32_t align) {
     return len != 0 && offset % align == 0 && len % align == 0 &&
-           offset >= FLASH_FW_MAX_SIZE && offset + len <= FLASH_TOTAL_SIZE;   // never touch the image
+           offset >= FLASH_FW_MAX_SIZE &&                                    // never touch the image
+           offset <= FLASH_TOTAL_SIZE && len <= FLASH_TOTAL_SIZE - offset;   // no overflow of offset + len
 }
 
 bool flash_io_program(uint32_t offset, const uint8_t *data, uint32_t len) {

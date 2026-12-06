@@ -32,10 +32,12 @@
 #define WATCHDOG_MS        5000
 #define STATS_US           10000000u
 #define BT_NAME            "PicoPod"
+#define REBOOT_DELAY_US    500000u
 
 static config_t cfg;
-static volatile uint64_t core1_loops;
-static volatile uint64_t reboot_at_us;
+// Core 1 -> core 0. 32-bit only: 64-bit accesses are not atomic between the cores.
+static volatile uint32_t core1_loops;
+static volatile bool reboot_req;                // core 1 sets it once; core 0 picks the reboot time
 static volatile bool reboot_bootsel;
 
 // Core 1 loop timing (diagnostics for missed ISO frames): max duration per part since the last
@@ -44,9 +46,38 @@ enum { T_LOOP, T_USB, T_LINK, T_IAP, T_PLAYER, T_COUNT };
 static volatile uint32_t core1_max_us[T_COUNT];
 static volatile uint32_t core1_slow_loops;      // loops longer than 500 us
 
+// Stack high-water marks (diagnostics): free stack is filled with a pattern at boot and scanned from the bottom.
+// The fill starts at the end of the scratch sections (never their content), below the reserved stack size, so an
+// overflow beyond the reservation is visible too (core 1 used ~3.9 KiB of 2 KiB by objdump, 2026-12-05).
+#define STACK_FILL_WORD    0x5A5AA5A5u
+#define STACK_FILL_GAP_BYTES 64u                  // kept free below the current SP while filling core 0
+extern uint32_t __scratch_x_end__, __StackOneTop, __scratch_y_end__, __StackTop;
+
+static void stack_fill(uint32_t *from, uint32_t *to) {
+    for (volatile uint32_t *p = from; p < to; p++) *p = STACK_FILL_WORD;
+}
+
+// Bytes between the first overwritten word and the stack top.
+static uint32_t stack_used_bytes(const uint32_t *bottom, const uint32_t *top) {
+    const volatile uint32_t *p = bottom;
+    while (p < top && *p == STACK_FILL_WORD) p++;
+    return (uint32_t)((const uint8_t *)top - (const uint8_t *)p);
+}
+
+// Core 0, before core 1 starts: core 1's stack region holds no frames yet.
+static void stack_fill_core1(void) { stack_fill(&__scratch_x_end__, &__StackOneTop); }
+
+// Core 0: everything below the current SP is unused (IRQ frames only exist while a handler runs).
+static void stack_fill_core0(void) {
+    uint32_t sp;
+    __asm volatile("mov %0, sp" : "=r"(sp));
+    stack_fill(&__scratch_y_end__, (uint32_t *)(sp - STACK_FILL_GAP_BYTES));
+}
+
 static void request_reboot(bool bootsel) {
     reboot_bootsel = bootsel;
-    reboot_at_us = time_us_64() + 500000;
+    __dmb();                                    // bootsel flag visible before the request
+    reboot_req = true;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -104,10 +135,13 @@ static void core1_main(void) {
 // Core 0
 
 static void log_core1_timing(void) {
-    flashlog_printf(PLOG_TEXT, "core1 max us: loop %lu usb %lu link %lu iap %lu player %lu, slow loops %lu",
+    flashlog_printf(PLOG_TEXT, "core1 max us: loop %lu usb %lu link %lu iap %lu player %lu, slow loops %lu, "
+                    "stack c0 %lu c1 %lu",
                     (unsigned long)core1_max_us[T_LOOP], (unsigned long)core1_max_us[T_USB],
                     (unsigned long)core1_max_us[T_LINK], (unsigned long)core1_max_us[T_IAP],
-                    (unsigned long)core1_max_us[T_PLAYER], (unsigned long)core1_slow_loops);
+                    (unsigned long)core1_max_us[T_PLAYER], (unsigned long)core1_slow_loops,
+                    (unsigned long)stack_used_bytes(&__scratch_y_end__, &__StackTop),
+                    (unsigned long)stack_used_bytes(&__scratch_x_end__, &__StackOneTop));
     for (int i = 0; i < T_COUNT; i++) core1_max_us[i] = 0;
     core1_slow_loops = 0;
 }
@@ -142,6 +176,7 @@ static void handle_button(button_event_t ev) {
 }
 
 int main(void) {
+    stack_fill_core0();
     uint32_t chip_reset = powman_hw->chip_reset;
     bool wd_reboot = watchdog_enable_caused_reboot();   // timeout only, not picotool/software reboots
 
@@ -152,6 +187,7 @@ int main(void) {
                     cfg.usb_pid, cfg.log_ram_only ? " log=ram" : "", wd_reboot ? " (WATCHDOG TIMEOUT)" : "");
 
     player_init();
+    stack_fill_core1();
     multicore_launch_core1(core1_main);   // USB comes up immediately, before the CYW43 firmware load
 
     // USB/iAP (core 1) keep working for the head unit even if Bluetooth setup fails.
@@ -160,7 +196,8 @@ int main(void) {
     else bt_audio_power_on();
     watchdog_enable(WATCHDOG_MS, true);
 
-    uint64_t last_stats = time_us_64(), last_button = 0, last_core1 = 0, core1_seen_at = time_us_64();
+    uint64_t last_stats = time_us_64(), last_button = 0, core1_seen_at = time_us_64(), reboot_at_us = 0;
+    uint32_t last_core1 = 0;
     while (true) {
         uint64_t now = time_us_64();
         cyw43_arch_poll();                  // BTstack run loop, CYW43 bus
@@ -187,6 +224,7 @@ int main(void) {
         if (core1_loops != last_core1) { last_core1 = core1_loops; core1_seen_at = now; }
         if (now - core1_seen_at < (WATCHDOG_MS / 2) * 1000u) watchdog_update();
 
+        if (reboot_req && !reboot_at_us) reboot_at_us = now + REBOOT_DELAY_US;
         if (reboot_at_us && now >= reboot_at_us) {
             flashlog_printf(PLOG_TEXT, "reboot%s", reboot_bootsel ? " to BOOTSEL" : "");
             flashlog_flush();

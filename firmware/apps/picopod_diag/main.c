@@ -29,12 +29,15 @@
 
 #define WATCHDOG_MS        5000
 #define HEARTBEAT_US       10000000u
+#define REBOOT_DELAY_US    500000u
 
 static config_t cfg;
 static queue_t cmd_queue;
-static volatile uint64_t core1_loops;
-static volatile uint64_t reboot_at_us;
+// Shared between the cores: 32-bit and flags only, 64-bit accesses are not atomic between the cores.
+static volatile uint32_t core1_loops;
+static volatile bool reboot_req;                // set by either core; core 0 picks the reboot time
 static volatile bool reboot_bootsel;
+static uint64_t reboot_at_us;                   // core 0 only
 
 // ---------------------------------------------------------------------------------------
 // app_iface.h
@@ -66,11 +69,12 @@ bool app_set_log_ram_only(bool ram_only) {
 
 void app_request_reboot(bool bootsel) {
     reboot_bootsel = bootsel;
-    reboot_at_us = time_us_64() + 500000;
+    __dmb();                                    // bootsel flag visible before the request
+    reboot_req = true;
 }
 
 const config_t *app_config(void) { return &cfg; }
-uint64_t app_core1_loops(void) { return core1_loops; }
+uint32_t app_core1_loops(void) { return core1_loops; }
 
 // ---------------------------------------------------------------------------------------
 // Core 1
@@ -181,7 +185,8 @@ int main(void) {
     wifi_diag_init(cfg.wifi != 0);
     watchdog_enable(WATCHDOG_MS, true);
 
-    uint64_t last_hb = time_us_64(), last_button = 0, last_core1 = 0, core1_seen_at = time_us_64();
+    uint64_t last_hb = time_us_64(), last_button = 0, core1_seen_at = time_us_64();
+    uint32_t last_core1 = 0;
     while (true) {
         uint64_t now = time_us_64();
         flashlog_task();
@@ -203,6 +208,7 @@ int main(void) {
         if (core1_loops != last_core1) { last_core1 = core1_loops; core1_seen_at = now; }
         if (now - core1_seen_at < (WATCHDOG_MS / 2) * 1000u) watchdog_update();
 
+        if (reboot_req && !reboot_at_us) reboot_at_us = now + REBOOT_DELAY_US;
         if (reboot_at_us && now >= reboot_at_us) {
             flashlog_printf(PLOG_TEXT, "reboot%s", reboot_bootsel ? " to BOOTSEL" : "");
             flashlog_flush();

@@ -27,4 +27,4 @@ bool app_set_log_ram_only(bool ram_only);
 void app_request_reboot(bool bootsel);
 
 const config_t *app_config(void);
-uint64_t app_core1_loops(void);
+uint32_t app_core1_loops(void);

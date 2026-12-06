@@ -164,12 +164,12 @@ static int build_status_json(char *b, int size) {
     appendf(b, &w, size,
         "\"player\":{\"track\":%lu,\"title\":\"%s\",\"artist\":\"%s\",\"state\":%u,\"pos_ms\":%lu},"
         "\"log\":{\"session\":%lu,\"used\":%lu,\"capacity\":%lu,\"pending\":%lu,\"dropped\":%lu,"
-        "\"records\":%lu,\"full\":%s,\"clearing\":%s,\"ram_only\":%s},\"core1_loops\":%llu}\n",
+        "\"records\":%lu,\"full\":%s,\"clearing\":%s,\"ram_only\":%s},\"core1_loops\":%lu}\n",
         (unsigned long)t, player_title(t), player_artist(t), (unsigned)player_state(),
         (unsigned long)player_position_ms(), (unsigned long)l.session_id, (unsigned long)l.used_bytes,
         (unsigned long)l.capacity, (unsigned long)l.pending, (unsigned long)l.dropped,
         (unsigned long)l.records, l.full ? "true" : "false", l.clearing ? "true" : "false",
-        l.ram_only ? "true" : "false", (unsigned long long)app_core1_loops());
+        l.ram_only ? "true" : "false", (unsigned long)app_core1_loops());
     return w;
 }
 

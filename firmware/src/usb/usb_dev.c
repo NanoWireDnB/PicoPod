@@ -513,14 +513,30 @@ void usb_dev_init(const config_t *cfg, const usb_dev_hid_cb_t *cb, usb_dev_pcm_s
     tud_init(0);
 }
 
+// A failed usbd_edpt_xfer() in iso_queue_next() leaves no packet armed: no xfer_cb follows and the stream
+// would stay silent until the next SET_INTERFACE. xfer_cb also runs inside tud_task(), so this state only
+// exists after such a failure. At most one attempt per USB frame, so a persistent failure does not drain
+// the PCM ring at loop speed.
+static void iso_restart_if_stalled(void) {
+    static uint16_t last_frame = 0xFFFF;
+    if (!iso_running || iso_pending) return;
+    uint16_t frame = (uint16_t)(usb_hw->sof_rd & 0x7FF);
+    if (frame == last_frame) return;
+    last_frame = frame;
+    status.iso_restarts++;
+    iso_queue_next(0);
+}
+
 void usb_dev_task(void) {
     static uint64_t last_stats_us;
     tud_task();
+    iso_restart_if_stalled();
 
     uint64_t now = time_us_64();
     if (iso_running && now - last_stats_us > 10000000u) {
         last_stats_us = now;
-        uint32_t s[3] = { status.iso_packets, status.iso_bytes, status.iso_missed };
+        // iso_restarts appended: decoders read the first three words only (tools/plog.py).
+        uint32_t s[4] = { status.iso_packets, status.iso_bytes, status.iso_missed, status.iso_restarts };
         flashlog_write(PLOG_USB_ISO_STATS, s, sizeof s);
     }
 }

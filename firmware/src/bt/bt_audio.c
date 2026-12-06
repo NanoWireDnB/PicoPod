@@ -113,8 +113,9 @@ void bt_audio_log_stats(void) {
 // ---------------------------------------------------------------------------------------
 // PCM ring, core 1 side
 
+// Frames are copied with memcpy (one stereo frame = 4 bytes): avoids accessing the int16_t buffers through
+// uint32_t pointers (strict aliasing); compiles to single loads/stores.
 void bt_audio_fill_pcm(int16_t *dst, uint32_t frames, uint32_t rate) {
-    uint32_t *out = (uint32_t *)dst;
     usb_rate = rate;
     usb_seen_us = time_us_32();
     uint32_t rd = ring_rd;
@@ -127,7 +128,7 @@ void bt_audio_fill_pcm(int16_t *dst, uint32_t frames, uint32_t rate) {
         uint32_t avail = ring_wr - rd;
         __dmb();                                    // read ring content after the write index
         n = avail < frames ? avail : frames;
-        for (uint32_t i = 0; i < n; i++) out[i] = ring[(rd + i) & (RING_FRAMES - 1)];
+        for (uint32_t i = 0; i < n; i++) memcpy(&dst[2 * i], &ring[(rd + i) & (RING_FRAMES - 1)], sizeof ring[0]);
         if (n < frames) {
             underruns += frames - n;
             starve_events++;
@@ -136,7 +137,7 @@ void bt_audio_fill_pcm(int16_t *dst, uint32_t frames, uint32_t rate) {
     }
     __dmb();                                        // finish reading before releasing the space
     ring_rd = rd + n;
-    for (uint32_t i = n; i < frames; i++) out[i] = 0;
+    memset(&dst[2 * n], 0, (frames - n) * sizeof ring[0]);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -150,8 +151,7 @@ static void ring_write(const int16_t *pcm, uint32_t frames) {
         if (playing) overruns += frames - space;    // otherwise USB is idle and the ring is being trimmed
         frames = space;
     }
-    const uint32_t *in = (const uint32_t *)pcm;
-    for (uint32_t i = 0; i < frames; i++) ring[(wr + i) & (RING_FRAMES - 1)] = in[i];
+    for (uint32_t i = 0; i < frames; i++) memcpy(&ring[(wr + i) & (RING_FRAMES - 1)], &pcm[2 * i], sizeof ring[0]);
     __dmb();                                        // content before index
     ring_wr = wr + frames;
     frames_in += frames;

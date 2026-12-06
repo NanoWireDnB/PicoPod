@@ -512,6 +512,7 @@ static uint32_t c1_version = UINT32_MAX;
 static uint32_t c1_track_seq;
 static uint32_t c1_track_changes, c1_state_changes;
 static int c1_seek;
+static bool c1_seek_end_pending;   // seek release not yet queued (queue was full)
 
 void player_init(void) {
     queue_init(&cmd_queue, 1, 16);
@@ -519,19 +520,33 @@ void player_init(void) {
     publish();
 }
 
-static void post(cmd_t c) {
+static bool queue_cmd(cmd_t c) {
     uint8_t v = (uint8_t)c;
-    if (!queue_try_add(&cmd_queue, &v)) flashlog_printf(PLOG_TEXT, "bt player: command queue full");
+    return queue_try_add(&cmd_queue, &v);
 }
 
+// Queues a pending seek release first, so it can neither be lost nor end a later seek out of order.
+// Returns false while it is still pending (queue full).
+static bool flush_seek_end(void) {
+    if (c1_seek_end_pending && queue_cmd(CMD_SEEK_END)) c1_seek_end_pending = false;
+    return !c1_seek_end_pending;
+}
+
+static void post(cmd_t c) {
+    if (!flush_seek_end() || !queue_cmd(c)) flashlog_printf(PLOG_TEXT, "bt player: command queue full");
+}
+
+// A lost release would leave the phone seeking: kept pending and retried by player_task until queued.
 static void end_seek(void) {
     if (!c1_seek) return;
     c1_seek = 0;
-    post(CMD_SEEK_END);
+    c1_seek_end_pending = true;
+    if (!flush_seek_end()) flashlog_printf(PLOG_TEXT, "bt player: command queue full, seek release pending");
 }
 
 // Takes over a new consistent snapshot from core 0.
 void player_task(void) {
+    flush_seek_end();
     uint32_t v = shared_version;
     if ((v & 1u) || v == c1_version) return;
     __dmb();
