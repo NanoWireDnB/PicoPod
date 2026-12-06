@@ -27,6 +27,9 @@
 // BTstack emits INFO_DONE only when the announced attribute list is fully parsed; with an Android
 // phone (Google, 2026-12-03) all 7 attributes arrived but INFO_DONE never did. Commit when quiet.
 #define INFO_QUIET_MS    200u
+// iPhone without an active media app answers with empty metadata (logs/20261206-214059). Asking again at once
+// kept the play status request, and with it the automatic PLAY, from ever being sent.
+#define INFO_EMPTY_RETRY_MS 1000u
 // Spotify on iOS (2026-12-04) sends two infos per track change ~0.5 s apart, the first with the new
 // length but the old title. Without a new next/prev, a further new track within this time keeps vindex.
 #define TRACK_SETTLE_MS  1500u
@@ -80,6 +83,7 @@ static bool info_busy;
 static uint64_t info_since_us;
 static uint32_t info_attrs;        // attribute events of the current response
 static uint64_t info_last_attr_us;
+static uint64_t info_retry_us;     // no info request before this time (after empty metadata)
 static uint32_t vindex;            // virtual index (fallback)
 static int pending_skip;           // +1/-1: direction of our last next/prev until a new track arrives
 static uint64_t vindex_step_us;    // last change of vindex (or first track)
@@ -95,6 +99,7 @@ static btstack_context_callback_registration_t sdp_query_request;
 static bool sdp_query_registered;
 static uint8_t sdp_avrcp_controller_buf[200];
 
+static void clear_next(void);
 static void commit_now_playing(void);
 static void avrcp_adopt(uint16_t cid, const bd_addr_t addr);
 
@@ -250,8 +255,9 @@ void bt_player_task(void) {
         }
         return;                                       // one AVRCP request per pass
     }
-    if (need_info && now - last_poll_us >= 100000u) {
+    if (need_info && now >= info_retry_us && now - last_poll_us >= 100000u) {
         if (avrcp_controller_get_now_playing_info(avrcp_cid) == ERROR_CODE_SUCCESS) {
+            clear_next();                             // no leftovers of an earlier response or phone
             need_info = false;
             info_busy = true;
             info_since_us = now;
@@ -321,6 +327,7 @@ static void clear_next(void) { memset(&c0_next, 0, sizeof c0_next); }
 static void commit_now_playing(void) {
     if (!c0_next.title[0] && !c0_next.artist[0] && !c0_next.length_ms) {
         need_info = true;                             // player not ready yet: ask again later
+        info_retry_us = time_us_64() + INFO_EMPTY_RETRY_MS * 1000u;
         clear_next();
         return;
     }
@@ -382,6 +389,7 @@ static void avrcp_adopt(uint16_t cid, const bd_addr_t addr) {
     avrcp_controller_enable_notification(avrcp_cid, AVRCP_NOTIFICATION_EVENT_PLAYBACK_STATUS_CHANGED);
     avrcp_controller_enable_notification(avrcp_cid, AVRCP_NOTIFICATION_EVENT_TRACK_CHANGED);
     need_info = need_status = true;
+    info_retry_us = 0;
     if (!sdp_query_registered) {
         sdp_query_registered = true;
         sdp_query_request.callback = sdp_did_query;
@@ -453,6 +461,7 @@ static void avrcp_controller_handler(uint8_t packet_type, uint16_t channel, uint
             // Index changes are derived from the committed metadata (commit_now_playing).
             clear_next();
             need_info = true;
+            info_retry_us = 0;
             break;
         case AVRCP_SUBEVENT_NOW_PLAYING_TRACK_INFO:          // track number/total: not used (virtual
         case AVRCP_SUBEVENT_NOW_PLAYING_TOTAL_TRACKS_INFO:   // index), but part of the response

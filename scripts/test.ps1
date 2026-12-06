@@ -38,8 +38,14 @@ $python = Get-ToolPath python
 $tools = Join-Path $ProjectRoot 'tools'
 $results = [ordered]@{}
 
+function Write-Summary {
+    Write-Host "`n=== Summary"
+    $results.GetEnumerator() | ForEach-Object { Write-Host ("{0,-6} {1}" -f $_.Value, $_.Key) }
+}
+
+# -Required: the following steps depend on this one. A failed build would otherwise flash and test the old image.
 function Invoke-Step {
-    param([string]$Name, [scriptblock]$Body)
+    param([string]$Name, [scriptblock]$Body, [switch]$Required)
     Write-Host "`n=== $Name" -ForegroundColor Cyan
     try {
         & $Body
@@ -47,6 +53,11 @@ function Invoke-Step {
     } catch {
         Write-Host $_ -ForegroundColor Red
         $results[$Name] = 'FAIL'
+        if ($Required) {
+            Write-Summary
+            Write-Host "Aborted: '$Name' failed." -ForegroundColor Red
+            exit 1
+        }
     }
 }
 
@@ -59,10 +70,10 @@ function Invoke-Tool {
 Invoke-Step 'host unit tests' { Invoke-Tool @('-m', 'unittest', 'test_hostlib') }
 
 if (-not $SkipBuild) {
-    Invoke-Step 'build' { & (Join-Path $PSScriptRoot 'build.ps1') -Target picopod_diag }
+    Invoke-Step 'build' -Required { & (Join-Path $PSScriptRoot 'build.ps1') -Target picopod_diag }
 }
 if (-not $SkipFlash) {
-    Invoke-Step 'flash (preset pctest)' {
+    Invoke-Step 'flash (preset pctest)' -Required {
         & (Join-Path $PSScriptRoot 'flash.ps1') -Target picopod_diag -Preset pctest -Log
         Start-Sleep -Seconds 3
     }
@@ -89,6 +100,5 @@ Invoke-Step 'log readout' {
     if ($LASTEXITCODE -ne 0) { throw 'missed ISO frames outside stream starts (or too few ISO stats)' }
 }
 
-Write-Host "`n=== Summary"
-$results.GetEnumerator() | ForEach-Object { Write-Host ("{0,-6} {1}" -f $_.Value, $_.Key) }
+Write-Summary
 if ($results.Values -contains 'FAIL') { exit 1 }

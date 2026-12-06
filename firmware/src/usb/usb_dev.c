@@ -152,6 +152,7 @@ static void iso_abort_pending(uint8_t rhport) {
     hw_set_bits(&usb_hw->abort, bit);
     for (int i = 0; i < 10000 && !(usb_hw->abort_done & bit); i++) tight_loop_contents();
     usb_dpram->ep_buf_ctrl[EP_AUDIO_IN & 0x0F].in = 0;
+    hw_clear_bits(&usb_hw->abort_done, bit);                // else the next abort would not wait (dcd_rp2040.c)
     hw_clear_bits(&usb_hw->abort, bit);
     iso_pending = false;
     dcd_event_xfer_complete(rhport, EP_AUDIO_IN, 0, XFER_RESULT_FAILED, false);

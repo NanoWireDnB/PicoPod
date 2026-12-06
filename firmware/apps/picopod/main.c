@@ -184,7 +184,7 @@ int main(void) {
     bool wd_reboot = watchdog_enable_caused_reboot();   // timeout only, not picotool/software reboots
 
     config_load(&cfg);
-    // Log off (default): no RAM-only log, nobody reads it here (picopod_diag shows it on its web page).
+    // Log off (default): no RAM-only log, nobody reads it here (picopod_diag shows its counters on the web page).
     // Without init every log call returns at once, also in the USB IRQ (code review 2, 2026-12-06).
     if (!cfg.log_ram_only) flashlog_init(chip_reset, (const uint8_t *)&cfg, sizeof cfg, false);
     flashlog_printf(PLOG_TEXT, "boot fw=%s app=picopod preset=%s pid=%04X%s%s", FW_VERSION,

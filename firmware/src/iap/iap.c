@@ -909,6 +909,7 @@ void iap_on_active(bool active) {
     req_identify_sent = false;
     rx_since_active = 0;
     prev_buttons[0] = prev_buttons[1] = 0;
+    if (!active) player_seek_stop();   // USB reset while a seek button is held: its release never arrives
     active_since_us = active ? time_us_64() : 0;
     iap_link_reset();
     flashlog_printf(PLOG_TEXT, "iap %s", active ? "active" : "inactive");

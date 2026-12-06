@@ -20,6 +20,10 @@ jobs:
         with:
           fetch-depth: 0                       # firmware version from git describe
 
+      - name: Host unit tests
+        working-directory: tools
+        run: python3 -m unittest test_hostlib
+
       - name: Toolchain, Pico SDK, picotool, pioasm
         env:
           GH_TOKEN: ${{ github.token }}
