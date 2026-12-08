@@ -22,7 +22,9 @@
 #define FALLBACK_TRACKS  100u
 #define STATUS_POLL_MS   2000u
 #define CMD_RETRY_MS     2000u     // drop a command the AVRCP channel did not accept within this time
-#define AVRCP_CONNECT_MS 3000u     // connect AVRCP ourselves if the phone did not within this time after A2DP
+// Connect AVRCP ourselves if the phone did not within this time after A2DP. An iPhone that opens it does so within
+// 0.1 s (all logs until 2026-12-08), Android never does.
+#define AVRCP_CONNECT_MS 1000u
 #define INFO_TIMEOUT_MS  2000u     // now playing info (possibly fragmented) must complete within this time
 // BTstack emits INFO_DONE only when the announced attribute list is fully parsed; with an Android
 // phone (Google, 2026-12-03) all 7 attributes arrived but INFO_DONE never did. Commit when quiet.
@@ -34,9 +36,10 @@
 // length but the old title. Without a new next/prev, a further new track within this time keeps vindex.
 #define TRACK_SETTLE_MS  1500u
 // Android may accept PLAY but not (re)start a media app that was closed (car, 2026-12-05: Audible started
-// only after several Play presses). Repeat the automatic PLAY while the phone does not play.
-#define AUTOPLAY_RETRY_MS 3000u
-#define AUTOPLAY_RETRIES  3u
+// only after several Play presses; 2026-12-07: Spotify on the 2nd or 3rd PLAY). Repeat the automatic PLAY while
+// the phone does not play, for 30 s.
+#define AUTOPLAY_RETRY_MS 2000u
+#define AUTOPLAY_RETRIES  15u
 #define TEXT_NO_DEVICE   "No Device"
 #define TEXT_NO_TITLE    "No Title"
 
@@ -162,6 +165,12 @@ static void track_play_wish(cmd_t c) {
     else if (c == CMD_PAUSE) radio_wants_play = false;
 }
 
+// Repeats PLAY until the phone plays or the head unit pauses (bt_player_task).
+static void arm_play_retries(uint64_t now) {
+    autoplay_retries = AUTOPLAY_RETRIES;
+    autoplay_next_us = now + AUTOPLAY_RETRY_MS * 1000u;
+}
+
 static void on_command_issued(cmd_t c) {
     bt_log_event(BT_EV_AVRCP_CMD, c, NULL);
     track_play_wish(c);
@@ -230,7 +239,12 @@ void bt_player_task(void) {
     }
     if (pending_cmd == CMD_NONE) {
         uint8_t c;
-        if (queue_try_remove(&cmd_queue, &c)) { pending_cmd = (cmd_t)c; pending_since_us = now; }
+        if (queue_try_remove(&cmd_queue, &c)) {
+            pending_cmd = (cmd_t)c;
+            pending_since_us = now;
+            // Also when the phone is connected before the head unit sends its Play (~4.4 s after power on).
+            if (pending_cmd == CMD_PLAY) arm_play_retries(now);
+        }
     }
     if (pending_cmd == CMD_NONE && autoplay_retries && now >= autoplay_next_us) {
         if (!radio_wants_play || c0.state == PLAYER_PLAYING) {
@@ -367,12 +381,13 @@ static void commit_now_playing(void) {
     clear_next();
 }
 
+// STOPPED is reported as paused: after "stopped" the PA68L0 stays silent and does not read new tracks, even when
+// the phone plays again, until a key is pressed (car, 2026-12-07). From paused it resumes by itself.
 static player_state_t map_status(uint8_t s) {
     switch (s) {
         case AVRCP_PLAYBACK_STATUS_PLAYING:
         case AVRCP_PLAYBACK_STATUS_FWD_SEEK:
         case AVRCP_PLAYBACK_STATUS_REV_SEEK: return PLAYER_PLAYING;
-        case AVRCP_PLAYBACK_STATUS_STOPPED:  return PLAYER_STOPPED;
         default:                             return PLAYER_PAUSED;
     }
 }
@@ -457,6 +472,11 @@ static void avrcp_controller_handler(uint8_t packet_type, uint16_t channel, uint
             need_status = true;
             break;
         }
+        case AVRCP_SUBEVENT_OPERATION_COMPLETE:       // phone's answer to a key (play, next, ...)
+            if (avrcp_subevent_operation_complete_get_command_opcode(packet) != AVRCP_CMD_OPCODE_PASS_THROUGH) break;
+            bt_log_event(BT_EV_AVRCP_RESULT, (uint32_t)avrcp_subevent_operation_complete_get_command_type(packet) << 8 |
+                         avrcp_subevent_operation_complete_get_operation_id(packet), NULL);
+            break;
         case AVRCP_SUBEVENT_NOTIFICATION_TRACK_CHANGED:
             // Index changes are derived from the committed metadata (commit_now_playing).
             clear_next();
@@ -517,8 +537,7 @@ static void avrcp_controller_handler(uint8_t packet_type, uint16_t channel, uint
                     flashlog_printf(PLOG_TEXT, "bt: head unit wants playback, sending play");
                     pending_cmd = CMD_PLAY;
                     pending_since_us = time_us_64();
-                    autoplay_retries = AUTOPLAY_RETRIES;
-                    autoplay_next_us = pending_since_us + AUTOPLAY_RETRY_MS * 1000u;
+                    arm_play_retries(pending_since_us);
                 }
             }
             break;

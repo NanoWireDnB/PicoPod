@@ -465,7 +465,9 @@ bool bt_audio_init(const char *local_name) {
     // Service class Audio + Rendering, major class Audio/Video, minor class Car audio.
     gap_set_class_of_device(0x240420);
     gap_ssp_set_io_capability(SSP_IO_CAPABILITY_NO_INPUT_NO_OUTPUT);
-    gap_set_default_link_policy_settings(LM_LINK_POLICY_ENABLE_ROLE_SWITCH | LM_LINK_POLICY_ENABLE_SNIFF_MODE);
+    // No sniff mode: the phone then answers later than BTstack's 250 ms AVRCP response timeout and the answer is
+    // lost (all logs until 2026-12-07: 397 of 400 unanswered info requests in sniff, no track read there).
+    gap_set_default_link_policy_settings(LM_LINK_POLICY_ENABLE_ROLE_SWITCH);
     gap_set_allow_role_switch(true);
 
     hci_cb_reg.callback = hci_handler;

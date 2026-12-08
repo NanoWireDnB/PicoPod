@@ -39,8 +39,10 @@ Limitations:
 - The Pico reconnects only to the last connected phone. Other paired phones connect from the phone.
 - One phone at a time: while a phone is connected, other phones are rejected. To pair or use another phone,
   disconnect the first one.
-- If no media app runs on the phone (e.g. force-stopped on Android), the radio shows "No Title" and playback cannot
-  be started from the radio.
+- The phone decides whether Play wakes a closed media app. A force-stopped app on Android cannot be started from the
+  radio ("No Title").
+- Android: if Spotify does not start by itself after a longer break, allow background usage **Unrestricted** for
+  Spotify (Settings > Apps > Spotify > Battery).
 - Only tested with one radio. Others may behave differently; see [Troubleshooting](#log-for-bug-reports).
 
 ## How it works

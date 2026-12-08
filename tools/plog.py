@@ -34,8 +34,10 @@ TYPES = {
 BT_EVENT = {1: "power_on", 2: "connected", 3: "disconnected", 4: "codec_rate", 5: "stream_start",
             6: "stream_pause", 7: "stream_close", 8: "paired", 9: "playout", 10: "hci_disconnect_reason",
             11: "link_mode", 12: "avrcp", 13: "phone", 14: "play_status", 15: "avrcp_cmd", 16: "reconnect",
-            17: "pair_request", 18: "pair_rejected", 19: "pair_complete"}
+            17: "pair_request", 18: "pair_rejected", 19: "pair_complete", 20: "avrcp_result"}
 BT_PHONE = {0: "unknown", 1: "other", 2: "apple"}
+AVRCP_RESPONSE = {8: "not_implemented", 9: "accepted", 10: "rejected", 15: "interim"}
+AVRCP_OPERATION = {0x44: "play", 0x46: "pause", 0x48: "rew", 0x49: "ff", 0x4B: "next", 0x4C: "prev"}
 BT_CMD = {1: "play", 2: "pause", 3: "next", 4: "prev", 5: "ff", 6: "rew", 7: "seek_end"}
 IAP_ERR = {1: "checksum", 2: "framing", 3: "unknown report id", 4: "tx overflow", 5: "short", 6: "unhandled"}
 IAP_STATE = {1: "trx_enabled", 2: "identified(lingoes)", 3: "auth_state", 4: "ui_mode_extended",
@@ -217,6 +219,9 @@ def record_text(r) -> str:
         if ev == 15:
             st = f" not accepted status=0x{val >> 8:02X}" if val >> 8 else ""
             return f"avrcp_cmd {BT_CMD.get(val & 0xFF, val & 0xFF)}{st}"
+        if ev == 20:
+            op = val & 0xFF
+            return f"avrcp_result {AVRCP_OPERATION.get(op, hex(op))} {AVRCP_RESPONSE.get(val >> 8, val >> 8)}"
         return f"{BT_EVENT.get(ev, ev)} value={val}" + (f" addr={addr}" if addr else "")
     if t == 0x61 and len(d) >= 36:
         fin, fout, under, over, fmin, fmax, factor, bad, media, age = struct.unpack("<IIIIHHIIII", d[:36])

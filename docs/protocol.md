@@ -82,11 +82,15 @@ FAST_FORWARD/REWIND held, 0x07 → release.
 - An outgoing connection attempt holds an AVDTP connection for the page timeout (~15 s). With one AVDTP
   connection, another phone got only AVRCP (iOS does not retry A2DP): `MAX_NR_AVDTP_CONNECTIONS` 2.
 - The head unit sends Play ~2 s before the phone is connected; PicoPod keeps this wish and sends PLAY once AVRCP
-  is up, repeated up to 3 times while the phone does not play.
+  is up, repeated every 2 s for up to 30 s while the phone does not play.
+- Never report "stopped" (status 0, notification 0x00) to the PA68L0 when the phone stops: the radio then stays silent
+  and reads no new tracks, even when the phone plays again, until a key is pressed. Reported as paused instead.
+- No sniff mode: the phone then answers AVRCP requests later than BTstack's response timeout (250 ms) and the answer
+  is lost.
 - Spotify on iOS sends two track infos per change ~0.5 s apart (new length with old title first): only one index
   step without a new next/previous within 1.5 s.
-- Android without an active media app reports the title "Not Provided" and status stopped; nothing can be
-  started via AVRCP then.
+- Android without an active media app reports the title "Not Provided" and status stopped. PLAY may still wake the
+  last app: Spotify started on the 2nd PLAY (Android 17, background usage "Unrestricted").
 - Disconnect reasons: phone "disconnect" 0x13, Android Bluetooth off 0x15, iPhone Bluetooth off 0x13.
 - Seeking via AVRCP FAST_FORWARD/REWIND works in VLC and Audible (Android) and in Apple Music and Spotify (iOS);
   Spotify on Android ignores it (app limitation). AVRCP has no "set position" command.

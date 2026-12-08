@@ -70,6 +70,7 @@ enum plog_bt_event {
     BT_EV_PAIR_REQUEST  = 17, // new pairing waits for BOOTSEL, address
     BT_EV_PAIR_REJECTED = 18, // value = 0 no BOOTSEL in time, 1 other request pending; address
     BT_EV_PAIR_COMPLETE = 19, // HCI simple pairing complete, value = HCI status, address
+    BT_EV_AVRCP_RESULT  = 20, // phone's answer to a key, value = AVRCP response type << 8 | operation id
 };
 
 // PLOG_BT_AUDIO payload (little endian)
